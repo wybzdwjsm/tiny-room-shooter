@@ -1,0 +1,48 @@
+name: Repo Hygiene Check
+
+on:
+  push:
+    branches: [ main, master ]
+  pull_request:
+    branches: [ main, master ]
+
+jobs:
+  hygiene:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Check Unity .meta pairing for C# scripts
+        run: |
+          missing=0
+          while IFS= read -r -d '' file; do
+            if [ ! -f "${file}.meta" ]; then
+              echo "::error file=${file}::Missing Unity .meta file for ${file}"
+              missing=1
+            fi
+          done < <(find Assets/Scripts -type f -name "*.cs" -print0)
+          exit $missing
+
+      - name: Check no UnityEngine.Random in gameplay scripts
+        run: |
+          if grep -rn "UnityEngine\.Random" Assets/Scripts/; then
+            echo "::error::Do not use UnityEngine.Random; use deterministic System.Random(seed) instead."
+            exit 1
+          fi
+
+      - name: Check no Time.timeScale mutation in gameplay scripts
+        run: |
+          if grep -rn "Time\.timeScale\s*=" Assets/Scripts/; then
+            echo "::error::Do not mutate Time.timeScale; use PauseMenu/RunManager gating instead."
+            exit 1
+          fi
+
+      - name: Check large files (> 10MB)
+        run: |
+          large=$(find . -path ./.git -prune -o -type f -size +10M -print)
+          if [ -n "$large" ]; then
+            echo "::error::Files larger than 10MB detected:"
+            echo "$large"
+            exit 1
+          fi

@@ -43,7 +43,7 @@ public static class ModifierTable
         new Modifier { id = "hp_1",     displayName = "生命上限 +1",               target = StatTarget.MaxHp,        op = ModifierOp.Add,      value = 1f,   maxStacks = 2 },
 
         // ---- 有代价的取舍 ----
-        new Modifier { id = "dmg_fr",   displayName = "伤害 +1（射速 -15%）",       target = StatTarget.BulletDamage, op = ModifierOp.Add,
+        new Modifier { id = "dmg_fr",   displayName = "伤害 +1（射速 -15%）",       target = StatTarget.BulletDamage, op = ModifierOp.Add,      value = 1f,
                        dual = true, target2 = StatTarget.FireRate,     op2 = ModifierOp.Multiply, value2 = 0.85f, maxStacks = 1 },
         new Modifier { id = "fr_dmg",   displayName = "射速 ×1.35（伤害 -1）",      target = StatTarget.FireRate,     op = ModifierOp.Multiply, value = 1.35f,
                        dual = true, target2 = StatTarget.BulletDamage, op2 = ModifierOp.Add,      value2 = -1f,   maxStacks = 1 },

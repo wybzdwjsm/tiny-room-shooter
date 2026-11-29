@@ -140,6 +140,12 @@ public class Boss : MonoBehaviour
     private float enterDuration;
     // 视觉层参数（只影响 scale/颜色，不碰位置和碰撞开关）
     private float flinch;              // 受击/阶段转换的短暂抖动，0~1
+    private float recoilPop;           // 出招瞬间弹张（Squash & Stretch）
+    private float prevPosX;            // 上一帧 X，用于计算移动倾斜角
+    private float currentTilt;         // 平滑姿态倾角
+    private float enrageTrailTimer;    // 二阶段狂暴残影节流
+    private SpriteRenderer auraSr;     // Boss 专属背后气场光环
+    private static Sprite auraSprite;
     private float chargeTrailTimer;    // 冲撞残影节流
     private float telegraphRingTimer;  // 蓄力光环节流
     private int attackCursor;          // 当前攻击池轮转到的位置
@@ -207,6 +213,8 @@ public class Boss : MonoBehaviour
 
         stateTimer -= Time.deltaTime;
         flinch = Mathf.MoveTowards(flinch, 0f, Time.deltaTime * 5.5f);
+        recoilPop = Mathf.MoveTowards(recoilPop, 0f, Time.deltaTime * 4.5f);
+        UpdateDynamicAuraAndTrail();
 
         switch (state)
         {
@@ -231,10 +239,100 @@ public class Boss : MonoBehaviour
     // 所以在这里做视觉形变不会造成判定错位。
     private void ApplyVisualScale(float baseScale)
     {
-        float breath = 1f + Mathf.Sin(Time.time * 2.1f + hoverSeed) * 0.035f;
-        float shake = flinch > 0f ? Mathf.Sin(Time.time * 45f) * flinch * 0.06f : 0f;
-        float s = baseScale * (breath + shake);
-        transform.localScale = new Vector3(s, s, 1f);
+        float t = Time.time * (enraged ? 3.4f : 2.3f) + hoverSeed;
+        // 活体非对称呼吸（X/Y 反相微起伏），告别僵硬贴图缩放
+        float breathX = 1f + Mathf.Sin(t) * 0.045f;
+        float breathY = 1f - Mathf.Sin(t) * 0.040f;
+        float shake = flinch > 0f ? Mathf.Sin(Time.time * 48f) * flinch * 0.07f : 0f;
+        float popX = 1f + recoilPop * 0.16f;
+        float popY = 1f - recoilPop * 0.10f;
+
+        float sx = baseScale * (breathX + shake) * popX;
+        float sy = baseScale * (breathY - shake * 0.6f) * popY;
+        transform.localScale = new Vector3(sx, sy, 1f);
+
+        // 根据水平速度与蓄力状态动态倾斜贴图，增强立体动态感
+        float vx = (transform.position.x - prevPosX) / Mathf.Max(0.001f, Time.deltaTime);
+        prevPosX = transform.position.x;
+        float targetTilt = Mathf.Clamp(-vx * 2.2f, -14f, 14f);
+        if (state == State.Telegraph)
+            targetTilt += Mathf.Sin(Time.time * 42f) * (enraged ? 6f : 4f);
+        currentTilt = Mathf.Lerp(currentTilt, targetTilt, Mathf.Clamp01(Time.deltaTime * 10f));
+        transform.rotation = Quaternion.Euler(0f, 0f, currentTilt);
+    }
+
+    private void TriggerRecoil(float strength = 1f)
+    {
+        recoilPop = Mathf.Max(recoilPop, Mathf.Clamp01(strength));
+    }
+
+    private Color GetAuraColor()
+    {
+        switch (kind)
+        {
+            case Kind.TideEye: return new Color(0.95f, 0.25f, 0.78f, enraged ? 0.42f : 0.24f);
+            case Kind.Spore:   return new Color(0.58f, 0.22f, 0.95f, enraged ? 0.44f : 0.26f);
+            case Kind.Spear:   return new Color(0.18f, 0.88f, 1.00f, enraged ? 0.45f : 0.26f);
+            default:           return new Color(1.00f, 0.20f, 0.12f, enraged ? 0.50f : 0.30f);
+        }
+    }
+
+    private void EnsureAura()
+    {
+        if (auraSr != null) return;
+        if (auraSprite == null)
+        {
+            const int sz = 64;
+            Texture2D tex = new Texture2D(sz, sz, TextureFormat.RGBA32, false);
+            Color[] px = new Color[sz * sz];
+            Vector2 c = new Vector2(sz * 0.5f, sz * 0.5f);
+            for (int y = 0; y < sz; y++)
+            {
+                for (int x = 0; x < sz; x++)
+                {
+                    float d = Vector2.Distance(new Vector2(x, y), c) / (sz * 0.5f);
+                    float a = Mathf.Clamp01(1f - d);
+                    a = a * a * a;
+                    px[y * sz + x] = new Color(1f, 1f, 1f, a);
+                }
+            }
+            tex.SetPixels(px);
+            tex.Apply();
+            auraSprite = Sprite.Create(tex, new Rect(0, 0, sz, sz), new Vector2(0.5f, 0.5f), sz);
+        }
+
+        GameObject go = new GameObject("BossAura");
+        go.transform.SetParent(transform, false);
+        go.transform.localPosition = Vector3.zero;
+        auraSr = go.AddComponent<SpriteRenderer>();
+        auraSr.sprite = auraSprite;
+        auraSr.sortingOrder = (sr != null ? sr.sortingOrder : 5) - 1;
+    }
+
+    private void UpdateDynamicAuraAndTrail()
+    {
+        EnsureAura();
+        if (auraSr != null)
+        {
+            float pulse = 1.45f + Mathf.Sin(Time.time * (enraged ? 6.5f : 3.2f)) * 0.18f + recoilPop * 0.35f;
+            if (invincible) pulse *= 1.25f;
+            auraSr.transform.localScale = new Vector3(pulse, pulse, 1f);
+            Color c = GetAuraColor();
+            if (invincible) c = new Color(0.55f, 1f, 0.45f, 0.48f);
+            auraSr.color = c;
+        }
+
+        if (enraged && sr != null && state != State.Enter)
+        {
+            enrageTrailTimer -= Time.deltaTime;
+            if (enrageTrailTimer <= 0f)
+            {
+                enrageTrailTimer = 0.22f;
+                Color ghost = GetAuraColor();
+                ghost.a = 0.28f;
+                FxRings.AfterImage(transform.position, sr.sprite, ghost, false);
+            }
+        }
     }
 
     // 受击抖动：外部（Hit 回调）调用，0.18 秒内衰减完
@@ -539,30 +637,39 @@ public class Boss : MonoBehaviour
     }
 
     // 大激光（锁高度）
+    // 大激光：红线锁定高度 → 高压蓄能 → 实体粗壮光束 + 穿透弹幕 + 震屏
     private System.Collections.IEnumerator A_Laser(int s)
     {
         laserY = AimPoint().y;
-        float charge = enraged ? 1.1f : 1.5f;
-        float t = 0f;
-        while (t < charge)
+        float limit = Mathf.Max(6f, RunManager.RoomRight + 1f);
+        Vector2 left = new Vector2(-limit, laserY);
+        Vector2 right = new Vector2(limit, laserY);
+
+        // 预警红线（闪烁 2 次，明确提示躲避高度）
+        FxRings.Beam(left, right, new Color(1f, 0.18f, 0.22f, 0.65f), 0.08f, 0.52f);
+        GameAudio.Play(GameAudio.Sfx.EnemyShoot);
+        yield return WaitGameplay(0.52f, s);
+        if (s != attackSerial || state == State.Dead) yield break;
+
+        // 实体双层大激光光束 + 强震屏
+        TriggerRecoil(1f);
+        Color beamColor = kind == Kind.Spear ? new Color(0.25f, 0.92f, 1f, 0.92f) : new Color(1f, 0.25f, 0.18f, 0.92f);
+        FxRings.Beam(left, right, beamColor, 0.72f, 0.42f);
+        FxRings.Beam(left, right, new Color(1f, 1f, 1f, 0.95f), 0.24f, 0.36f);
+        HitFeedback.Kill();
+
+        int shots = enraged ? 9 : 7;
+        for (int i = 0; i < shots; i++)
         {
             if (s != attackSerial || state == State.Dead) yield break;
-            if (!PauseMenu.IsPaused && !RunManager.IsSpawning)
-            {
-                telegraphRingTimer -= Time.deltaTime;
-                if (telegraphRingTimer <= 0f) { telegraphRingTimer = 0.1f; FxRings.Land(new Vector2(transform.position.x, laserY), 0.4f); }
-                if (sr != null) sr.color = Mathf.Repeat(Time.time * 18f, 1f) > 0.5f ? new Color(1f, 0.3f, 0.3f) : CurrentColor;
-                t += Time.deltaTime;
-            }
-            yield return null;
+            float dir = (i % 2 == 0) ? 1f : -1f;
+            Vector2 origin = new Vector2(dir > 0 ? -limit : limit, laserY);
+            ShootFrom(origin, new Vector2(dir, 0f), "Laser");
+            yield return WaitGameplay(0.045f, s);
         }
-        FireLaserVolley();
-        HitFeedback.Play(HitFeedback.Feel.Kill);
-        yield return WaitGameplay(enraged ? 0.55f : 0.4f, s);
-        yield return FinishAttack(s, RecoverCharge);
+        yield return FinishAttack(s, RecoverBurst);
     }
 
-    // 螺旋：连续旋转发射
     private System.Collections.IEnumerator A_Spiral(int s)
     {
         int shots = enraged ? 30 : 22;
@@ -726,39 +833,38 @@ public class Boss : MonoBehaviour
     }
 
     // 十字激光：横竖两条
+    // 十字激光：横纵红线同时锁定 → 巨型十字实体光束齐发 + 震屏
     private System.Collections.IEnumerator A_CrossLaser(int s)
     {
-        float t = 0f;
-        while (t < 0.9f)
+        Vector2 target = AimPoint();
+        float limit = Mathf.Max(6f, RunManager.RoomRight + 1f);
+        Vector2 hL = new Vector2(-limit, target.y), hR = new Vector2(limit, target.y);
+        Vector2 vB = new Vector2(target.x, -5.5f),  vT = new Vector2(target.x, 7.5f);
+
+        FxRings.Beam(hL, hR, new Color(1f, 0.2f, 0.25f, 0.65f), 0.08f, 0.55f);
+        FxRings.Beam(vB, vT, new Color(1f, 0.2f, 0.25f, 0.65f), 0.08f, 0.55f);
+        yield return WaitGameplay(0.55f, s);
+        if (s != attackSerial || state == State.Dead) yield break;
+
+        TriggerRecoil(1f);
+        Color c = new Color(0.22f, 0.92f, 1f, 0.92f);
+        FxRings.Beam(hL, hR, c, 0.65f, 0.42f);
+        FxRings.Beam(vB, vT, c, 0.65f, 0.42f);
+        FxRings.Beam(hL, hR, Color.white, 0.22f, 0.35f);
+        FxRings.Beam(vB, vT, Color.white, 0.22f, 0.35f);
+        HitFeedback.Kill();
+
+        for (int i = 0; i < (enraged ? 7 : 5); i++)
         {
             if (s != attackSerial || state == State.Dead) yield break;
-            if (!PauseMenu.IsPaused && !RunManager.IsSpawning)
-            {
-                if (sr != null) sr.color = Mathf.Repeat(Time.time * 20f, 1f) > 0.5f ? new Color(1f, 0.3f, 0.3f) : CurrentColor;
-                t += Time.deltaTime;
-            }
-            yield return null;
+            ShootFrom(hL, Vector2.right, "CrossLaser");
+            ShootFrom(hR, Vector2.left, "CrossLaser");
+            ShootFrom(vT, Vector2.down, "CrossLaser");
+            yield return WaitGameplay(0.055f, s);
         }
-        float limit = Mathf.Max(3f, RunManager.RoomRight - 1f);
-        // 横
-        for (int i = 0; i < 18; i++)
-        {
-            if (i % 7 == 3) continue;
-            float x = Mathf.Lerp(-limit, limit, i / 17f);
-            ShootFrom(new Vector2(x, AimPoint().y), Vector2.down, "十字激光");
-        }
-        // 竖
-        for (int i = 0; i < 12; i++)
-        {
-            if (i % 6 == 3) continue;
-            float y = Mathf.Lerp(-3f, 5f, i / 11f);
-            ShootFrom(new Vector2(transform.position.x, y), Vector2.right, "十字激光");
-        }
-        yield return WaitGameplay(0.4f, s);
-        yield return FinishAttack(s, RecoverCharge);
+        yield return FinishAttack(s, RecoverBurst);
     }
 
-    // 螺旋环：多圈同时旋转（终极）
     private System.Collections.IEnumerator A_RingSpiral(int s)
     {
         int shots = enraged ? 26 : 18;
@@ -774,19 +880,30 @@ public class Boss : MonoBehaviour
     }
 
     // 陨石雨：大颗密集天降
+    // 陨石雨（深渊）：天顶红线预警落点 + 4 波高速斜向陨石轰炸 + 震屏
     private System.Collections.IEnumerator A_Meteor(int s)
     {
-        int waves = enraged ? 5 : 3;
+        float limit = Mathf.Max(4f, RunManager.RoomRight - 0.8f);
+        int waves = enraged ? 4 : 3;
         for (int w = 0; w < waves; w++)
         {
             if (s != attackSerial || state == State.Dead) yield break;
-            EmitSkyRain(enraged ? 8 : 5, "陨石", w % 2 == 0);
-            yield return WaitGameplay(0.45f, s);
+            TriggerRecoil(0.75f);
+            int count = enraged ? 6 : 5;
+            for (int i = 0; i < count; i++)
+            {
+                float x = Mathf.Lerp(-limit, limit, (float)rainRandom());
+                Vector2 top = new Vector2(x + 1.4f, 7.2f);
+                Vector2 dir = new Vector2(-0.22f, -1f).normalized;
+                FxRings.Beam(top, top + dir * 13f, new Color(1f, 0.35f, 0.12f, 0.38f), 0.12f, 0.25f);
+                ShootFrom(top, dir, "Meteor");
+            }
+            HitFeedback.Hit();
+            yield return WaitGameplay(enraged ? 0.34f : 0.44f, s);
         }
         yield return FinishAttack(s, RecoverBurst);
     }
 
-    // 追踪群：围绕玩家散开的一圈
     private System.Collections.IEnumerator A_SeekerSwarm(int s)
     {
         Vector2 c = AimPoint();
@@ -803,12 +920,36 @@ public class Boss : MonoBehaviour
     }
 
     // 全屏十字（终极）：扇幕 + 天雨同时
+    // 全屏十字（深渊终极）：正十字巨型熔岩光束 + 45° 斜十字连击，压迫感拉满
     private System.Collections.IEnumerator A_CrossFire(int s)
     {
-        EmitFan(enraged ? 15 : 11, 2.8f, "十字火");
-        yield return WaitGameplay(0.3f, s);
-        EmitSkyRain(enraged ? 12 : 7, "十字火", true);
-        yield return WaitGameplay(0.4f, s);
+        Vector2 c = transform.position;
+        float span = 14f;
+        // 阶段 1：正十字红线预警 → 巨型熔岩光束 + 弹幕
+        FxRings.Beam(c + Vector2.left * span, c + Vector2.right * span, new Color(1f, 0.15f, 0.1f, 0.65f), 0.1f, 0.45f);
+        FxRings.Beam(c + Vector2.down * span, c + Vector2.up * span, new Color(1f, 0.15f, 0.1f, 0.65f), 0.1f, 0.45f);
+        yield return WaitGameplay(0.45f, s);
+        if (s != attackSerial || state == State.Dead) yield break;
+
+        TriggerRecoil(1f);
+        Color lava = new Color(1f, 0.24f, 0.10f, 0.92f);
+        FxRings.Beam(c + Vector2.left * span, c + Vector2.right * span, lava, 0.72f, 0.38f);
+        FxRings.Beam(c + Vector2.down * span, c + Vector2.up * span, lava, 0.72f, 0.38f);
+        HitFeedback.Kill();
+        EmitRing(8, 0f, "CrossFire");
+
+        // 阶段 2：45° 斜十字连击
+        yield return WaitGameplay(0.28f, s);
+        if (s != attackSerial || state == State.Dead) yield break;
+        Vector2 d1 = new Vector2(1f, 1f).normalized * span;
+        Vector2 d2 = new Vector2(-1f, 1f).normalized * span;
+        TriggerRecoil(1f);
+        FxRings.Beam(c - d1, c + d1, lava, 0.62f, 0.36f);
+        FxRings.Beam(c - d2, c + d2, lava, 0.62f, 0.36f);
+        HitFeedback.Kill();
+        EmitRing(8, Mathf.PI / 8f, "CrossFire");
+
+        yield return WaitGameplay(0.25f, s);
         yield return FinishAttack(s, RecoverBurst);
     }
     private void UpdateRecover()

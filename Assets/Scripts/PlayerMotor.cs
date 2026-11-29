@@ -12,6 +12,13 @@ public class PlayerMotor : MonoBehaviour
     [SerializeField] private float groundCheckOffset = -0.5f;
     [SerializeField] private Vector2 groundCheckBox = new Vector2(0.6f, 0.08f);
 
+    // 冲刺（Dash）参数：提供主动机动与短暂无敌帧，提升躲避弹幕上限
+    [Header("Dash")]
+    [SerializeField] private float dashSpeed = 16f;
+    [SerializeField] private float dashDuration = 0.14f;
+    [SerializeField] private float dashCooldown = 0.85f;
+    [SerializeField] private float dashInvincibleTime = 0.18f;
+
     private Rigidbody2D rb;
     private Transform groundCheck;
     private float coyoteTimer;
@@ -20,10 +27,17 @@ public class PlayerMotor : MonoBehaviour
     private bool jumpQueued;
     private bool cutQueued;
 
-    // 给视觉层（PlayerVisual）读：做落地压扁 / 跳跃拉伸 / 奔跑倾斜，不碰碰撞体
+    private float facingDir = 1f;
+    private float dashTimer;
+    private float dashCooldownTimer;
+    private float dashDir = 1f;
+
+    // 给视觉层（PlayerVisual）读：做落地压扁 / 跳跃拉伸 / 奔跑倾斜 / 冲刺残影，不碰碰撞体
     public bool Grounded { get { return grounded; } }
     public float VerticalSpeed { get { return Velocity.y; } }
     public float HorizontalSpeed { get { return Velocity.x; } }
+    public bool IsDashing { get { return dashTimer > 0f; } }
+    public float DashCooldownRatio { get { return dashCooldown > 0f ? Mathf.Clamp01(dashCooldownTimer / dashCooldown) : 0f; } }
 
     // Unity 6 用 linearVelocity；Unity 2022 / 团结引擎等分支用 velocity。
     // 用版本宏自动适配，避免一打开项目就编译报错。
@@ -64,6 +78,25 @@ public class PlayerMotor : MonoBehaviour
             cutQueued = false;
             bufferTimer = 0f;
             coyoteTimer = 0f;
+            dashTimer = 0f;
+            return;
+        }
+
+        if (Mathf.Abs(input.MoveX) > 0.01f)
+            facingDir = Mathf.Sign(input.MoveX);
+
+        if (dashCooldownTimer > 0f)
+            dashCooldownTimer = Mathf.Max(0f, dashCooldownTimer - Time.deltaTime);
+
+        if (dashTimer > 0f)
+        {
+            dashTimer = Mathf.Max(0f, dashTimer - Time.deltaTime);
+            return;
+        }
+
+        if (input.DashPressed && dashCooldownTimer <= 0f)
+        {
+            StartDash();
             return;
         }
 
@@ -81,6 +114,18 @@ public class PlayerMotor : MonoBehaviour
 
         if (input.JumpReleased && Velocity.y > 0f)
             cutQueued = true;
+    }
+
+    private void StartDash()
+    {
+        dashDir = Mathf.Abs(input.MoveX) > 0.01f ? Mathf.Sign(input.MoveX) : facingDir;
+        dashTimer = dashDuration;
+        dashCooldownTimer = dashCooldown;
+        jumpQueued = false;
+        cutQueued = false;
+
+        if (PlayerHealth.HasInstance)
+            PlayerHealth.Instance.GrantInvincibility(dashInvincibleTime);
     }
 
     private bool CheckGrounded()
@@ -108,6 +153,13 @@ public class PlayerMotor : MonoBehaviour
         if (PauseMenu.IsPaused) { Velocity = Vector2.zero; return; }
         if (RunManager.HasInstance && !RunManager.IsControllable) { Velocity = Vector2.zero; return; }
         if (RunManager.IsSpawning) { Velocity = Vector2.zero; return; }
+
+        if (dashTimer > 0f)
+        {
+            float dashMul = RunManager.HasInstance ? Mathf.Sqrt(Mathf.Max(0.5f, RunManager.Current.moveSpeedMul)) : 1f;
+            Velocity = new Vector2(dashDir * dashSpeed * dashMul, 0f);
+            return;
+        }
 
         Vector2 v = Velocity;
 

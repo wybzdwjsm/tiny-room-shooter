@@ -178,4 +178,70 @@ public class FxRings : MonoBehaviour
         softCircle = Sprite.Create(tex, new Rect(0f, 0f, n, n), new Vector2(0.5f, 0.5f), n);
         return softCircle;
     }
+
+    // 激光 / 预警线光束：用程序化白色矩形在两点间拉出光束并淡出，零贴图依赖
+    private static Sprite whiteRect;
+    public static void Beam(Vector2 start, Vector2 end, Color col, float width = 0.25f, float dur = 0.28f)
+    {
+        if (whiteRect == null)
+        {
+            Texture2D tex = new Texture2D(4, 4, TextureFormat.RGBA32, false);
+            Color[] px = new Color[16];
+            for (int i = 0; i < px.Length; i++) px[i] = Color.white;
+            tex.SetPixels(px);
+            tex.Apply();
+            whiteRect = Sprite.Create(tex, new Rect(0, 0, 4, 4), new Vector2(0.5f, 0.5f), 4f);
+        }
+
+        Vector2 delta = end - start;
+        float len = delta.magnitude;
+        if (len < 0.05f) return;
+
+        GameObject go = new GameObject("FxBeam");
+        go.transform.position = (start + end) * 0.5f;
+        go.transform.rotation = Quaternion.Euler(0f, 0f, Mathf.Atan2(delta.y, delta.x) * Mathf.Rad2Deg);
+
+        SpriteRenderer r = go.AddComponent<SpriteRenderer>();
+        r.sprite = whiteRect;
+        r.color = col;
+        r.sortingOrder = 14;
+
+        FxBeamFade fade = go.AddComponent<FxBeamFade>();
+        fade.Init(r, len, width, col, dur);
+    }
+}
+
+public class FxBeamFade : MonoBehaviour
+{
+    private SpriteRenderer sr;
+    private float length;
+    private float width;
+    private Color baseColor;
+    private float life;
+    private float duration;
+
+    public void Init(SpriteRenderer renderer, float len, float w, Color col, float dur)
+    {
+        sr = renderer;
+        length = len;
+        width = w;
+        baseColor = col;
+        duration = Mathf.Max(0.05f, dur);
+        transform.localScale = new Vector3(length, width, 1f);
+    }
+
+    private void Update()
+    {
+        if (PauseMenu.IsPaused) return;
+        life += Time.deltaTime;
+        float k = Mathf.Clamp01(life / duration);
+        if (sr != null)
+        {
+            Color c = baseColor;
+            c.a = baseColor.a * (1f - k * k);
+            sr.color = c;
+        }
+        transform.localScale = new Vector3(length, width * (1f - k * 0.45f), 1f);
+        if (life >= duration) Destroy(gameObject);
+    }
 }

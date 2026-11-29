@@ -40,6 +40,14 @@ public class PlayerHealth : MonoBehaviour
         if (hp > MaxHp) hp = MaxHp;
     }
 
+    // 供冲刺（Dash）等技能授予短暂无敌帧，取最大值避免覆盖更长的受击无敌
+    public void GrantInvincibility(float duration)
+    {
+        if (dead || duration <= 0f) return;
+        float target = Time.time + duration;
+        if (target > invincibleUntil) invincibleUntil = target;
+    }
+
     // Unity 6 用 linearVelocity；Unity 2022 / 团结引擎用 velocity —— 和 PlayerMotor 保持同一套版本适配
     private Vector2 Velocity
     {

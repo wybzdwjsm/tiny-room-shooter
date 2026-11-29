@@ -7,6 +7,7 @@ public class InputReader : MonoBehaviour
     public float MoveX { get; private set; }
     public bool JumpPressed { get; private set; }
     public bool JumpReleased { get; private set; }
+    public bool DashPressed { get; private set; }
 
     private void Update()
     {
@@ -15,5 +16,8 @@ public class InputReader : MonoBehaviour
         MoveX = Input.GetAxisRaw("Horizontal");
         JumpPressed = Input.GetKeyDown(KeyCode.Space);
         JumpReleased = Input.GetKeyUp(KeyCode.Space);
+        DashPressed = Input.GetKeyDown(KeyCode.LeftShift)
+            || Input.GetKeyDown(KeyCode.RightShift)
+            || Input.GetMouseButtonDown(1);
     }
 }

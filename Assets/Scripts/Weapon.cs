@@ -6,11 +6,12 @@ public class Weapon : MonoBehaviour
 {
     // 池容量 48：高射速 build（射速 30 × 5 弹丸）在子弹撞墙前最多同时存在 ~70 发，
     // 原来 16 个会在满 build 时静默丢子弹。48 个对象只在开局创建一次，成本可以忽略。
-    [SerializeField] private int poolSize = 48;
+    [SerializeField] private int poolSize = 96;
     [SerializeField] private float fireRate = 6f;
     [SerializeField] private float muzzleOffset = 0.45f;   // 角色缩小后枪口也往里收
 
     private Bullet[] pool;
+    private int poolCursor;
     private float cooldown;
     private Camera cam;
 
@@ -91,10 +92,14 @@ public class Weapon : MonoBehaviour
 
     private void Fire(Vector2 dir)
     {
-        foreach (Bullet bullet in pool)
+        int len = pool.Length;
+        for (int i = 0; i < len; i++)
         {
+            int idx = (poolCursor + i) % len;
+            Bullet bullet = pool[idx];
             if (!bullet.gameObject.activeSelf)
             {
+                poolCursor = (idx + 1) % len;
                 bullet.Init(this, (Vector2)transform.position + dir * muzzleOffset, dir);
                 return;
             }
