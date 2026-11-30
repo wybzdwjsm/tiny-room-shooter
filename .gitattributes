@@ -6,5 +6,8 @@
 # 场景文件是 Unity 原生 CRLF，且其 m_Script guid 必须保持引擎自己生成的 32 字符 hex。
 # 标为 -text 让 git 完全不碰它，避免 autocrlf 转换或人工重写再次破坏脚本引用。
 *.unity -text
+# yml 保持原样，避免 autocrlf 转换导致本地与 GitHub 的 blob hash 不一致
+*.yml -text
+*.yaml -text
 *.png binary
 *.zip binary
